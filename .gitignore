@@ -81,3 +81,8 @@ Backups.backupdb
 .MobileBackups.trash
 MobileBackups.trash
 tmbootpicker.efi
+
+
+# --- 3D files
+# exports, not the original file
+*.3mf
