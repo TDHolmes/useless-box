@@ -2,9 +2,11 @@
 
 use core::sync::atomic::Ordering;
 
-use atomic_enum::atomic_enum;
-use embassy_rp::gpio::{Input, Level};
+use embassy_rp::gpio::Input;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use embassy_time::{Duration, TimeoutError, WithTimeout};
+
+use crate::types::*;
 
 #[repr(u8)]
 #[derive(Debug, PartialEq, Copy, Clone)]
@@ -13,20 +15,10 @@ enum DebouncedState {
     Bouncing,
 }
 
-#[atomic_enum]
-#[derive(PartialEq)]
-pub enum PinState {
-    PinLow,
-    PinHigh,
-}
+static DEBOUNCED_SWITCH_SIGNAL: Signal<CriticalSectionRawMutex, PinState> = Signal::new();
 
-impl From<Level> for PinState {
-    fn from(value: Level) -> Self {
-        match value {
-            Level::Low => PinState::PinLow,
-            Level::High => PinState::PinHigh,
-        }
-    }
+pub async fn wait_switch_for_change() -> PinState {
+    DEBOUNCED_SWITCH_SIGNAL.wait().await
 }
 
 pub struct DebouncedSwitch<'a> {
@@ -123,6 +115,9 @@ impl<'a> DebouncedSwitch<'a> {
                         );
                         self.debounced_level
                             .store(self.pending_level, Ordering::Release);
+
+                        // let listeners know about the new value
+                        DEBOUNCED_SWITCH_SIGNAL.signal(self.pending_level);
                     }
                     _ => {}
                 }
