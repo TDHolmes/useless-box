@@ -7,9 +7,13 @@ use embassy_executor::Spawner;
 use embassy_rp::Peri;
 use embassy_rp::peripherals::USB;
 use embassy_rp::pwm::{Config, Pwm, SetDutyCycle};
-use embassy_rp::usb;
-use embassy_rp::{bind_interrupts, gpio};
+use embassy_rp::{bind_interrupts, gpio, usb};
 use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::cdc_acm;
+use embassy_usb::class::hid::{
+    Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State as HidState,
+};
+use embassy_usb::{Builder, Config as UsbConfig};
 use embassy_usb_logger;
 use gpio::{Input, Pull};
 use panic_halt as _;
@@ -27,6 +31,20 @@ type RedLEDOut = embassy_rp::peripherals::PIN_13;
 type ServoPWMSlice = embassy_rp::peripherals::PWM_SLICE5;
 type RedLEDPWMSlice = embassy_rp::peripherals::PWM_SLICE6;
 
+const BATTERY_REPORT_DESCRIPTOR: &[u8] = &[
+    0x05, 0x06, // Usage Page (Generic Device Controls)
+    0x09, 0x20, // Usage (Battery Strength)
+    0xa1, 0x01, // Collection (Application)
+    0x15, 0x00, // Logical Minimum (0)
+    0x25, 0x64, // Logical Maximum (100)
+    0x75, 0x08, // Report Size (8 bits)
+    0x95, 0x01, // Report Count (1)
+    0x81, 0x02, // Input (Data, Variable, Absolute)
+    0xc0, // End Collection
+];
+
+const BATTERY_PERCENT: u8 = 100;
+
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
 });
@@ -39,7 +57,7 @@ async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
     let driver = usb::Driver::new(p.USB, Irqs);
-    spawner.spawn(logger_task(driver).unwrap());
+    spawner.spawn(usb_task(driver).unwrap());
 
     spawner.spawn(pwm_red_led(p.PWM_SLICE6, p.PIN_13).unwrap());
     spawner.spawn(pwm_servo_motor(p.PWM_SLICE5, p.PIN_11).unwrap());
@@ -47,8 +65,61 @@ async fn main(spawner: Spawner) {
 }
 
 #[embassy_executor::task]
-async fn logger_task(driver: usb::Driver<'static, USB>) {
-    embassy_usb_logger::run!(1024, log::LevelFilter::Debug, driver);
+async fn usb_task(driver: usb::Driver<'static, USB>) {
+    let mut config = UsbConfig::new(0xc0de, 0xcafe);
+    config.manufacturer = Some("Holmies");
+    config.product = Some("Most Useless Box");
+    config.max_power = 100;
+    config.max_packet_size_0 = 64;
+
+    let mut config_descriptor = [0; 256];
+    let mut bos_descriptor = [0; 16];
+    let mut control_buf = [0; 64];
+    let mut cdc_state = cdc_acm::State::new();
+    let mut hid_state = HidState::new();
+
+    let mut builder = Builder::new(
+        driver,
+        config,
+        &mut config_descriptor,
+        &mut bos_descriptor,
+        &mut [],
+        &mut control_buf,
+    );
+
+    let cdc_class = cdc_acm::CdcAcmClass::new(&mut builder, &mut cdc_state, 64);
+    let mut battery_writer = HidWriter::<_, 1>::new(
+        &mut builder,
+        &mut hid_state,
+        HidConfig {
+            report_descriptor: BATTERY_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 100,
+            max_packet_size: 1,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
+    let logger_fut = embassy_usb_logger::with_class!(1024, log::LevelFilter::Debug, cdc_class);
+    let mut usb = builder.build();
+
+    let battery_fut = async {
+        battery_writer.ready().await;
+        loop {
+            if let Err(error) = battery_writer.write(&[BATTERY_PERCENT]).await {
+                log::warn!("Failed to send battery report: {:?}", error);
+                battery_writer.ready().await;
+            }
+            Timer::after_secs(1).await;
+        }
+    };
+
+    embassy_futures::join::join(
+        usb.run(),
+        embassy_futures::join::join(logger_fut, battery_fut),
+    )
+    .await;
 }
 
 /// ramp the LED in brightness
