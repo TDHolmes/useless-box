@@ -11,6 +11,7 @@ use embassy_rp::rom_data::reset_to_usb_boot;
 use embassy_rp::usb;
 use embassy_rp::{bind_interrupts, gpio};
 use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb_logger;
 use embassy_usb_logger::ReceiverHandler;
 use gpio::{Input, Pull};
@@ -67,7 +68,33 @@ async fn main(spawner: Spawner) {
 
 #[embassy_executor::task]
 async fn logger_task(driver: usb::Driver<'static, USB>) {
-    embassy_usb_logger::run!(1024, log::LevelFilter::Debug, driver, Handler);
+    let mut config = embassy_usb::Config::new(0xc0de, 0xcafe); // Keep the current VID/PID
+    config.manufacturer = Some("Holmies");
+    config.product = Some("Most Useless Box");
+    config.serial_number = Some("box-001");
+    config.max_power = 100;
+    config.max_packet_size_0 = 64;
+
+    let mut config_descriptor = [0; 128];
+    let mut bos_descriptor = [0; 16];
+    let mut msos_descriptor = [0; 256];
+    let mut control_buf = [0; 64];
+    let mut cdc_state = State::new();
+
+    let mut builder = embassy_usb::Builder::new(
+        driver,
+        config,
+        &mut config_descriptor,
+        &mut bos_descriptor,
+        &mut msos_descriptor,
+        &mut control_buf,
+    );
+
+    let class = CdcAcmClass::new(&mut builder, &mut cdc_state, 64);
+    let mut device = builder.build();
+
+    let logger = embassy_usb_logger::with_class!(1024, log::LevelFilter::Debug, class, Handler);
+    embassy_futures::join::join(device.run(), logger).await;
 }
 
 /// blink a simple heartbeat to show we aren't wedged/panicked
