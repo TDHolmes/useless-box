@@ -7,12 +7,19 @@ use embassy_rp::gpio::Level;
 pub struct Percentage(pub u8);
 
 pub const STEPPER_IN_BOX: Percentage = Percentage(0);
-pub const STEPPER_PEEK: Percentage = Percentage(50);
+pub const STEPPER_PEEK: Percentage = Percentage(18);
 pub const STEPPER_TOUCHING: Percentage = Percentage(89);
 pub const STEPPER_SWITCH_OFF: Percentage = Percentage(100);
 
 pub const SWITCH_OFF: PinState = PinState::PinLow;
 pub const SWITCH_ON: PinState = PinState::PinHigh;
+
+#[derive(Debug, PartialEq, Copy, Clone)]
+pub enum StepperSpeed {
+    Slow,
+    Medium,
+    Fast,
+}
 
 #[atomic_enum]
 #[derive(PartialEq)]

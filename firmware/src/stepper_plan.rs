@@ -25,14 +25,16 @@ pub struct StepperStep {
     stepper: Percentage,
     pause: Duration,
     wait_method: WaitMethod,
+    speed: StepperSpeed,
 }
 
 pub async fn run_plan(plan: &[StepperStep], stepper: &mut Stepper<'_>) {
     for (step_num, s) in plan.iter().enumerate() {
         // move the stepper as requested, optionally waiting for about how long that movement should take
         log::info!("run_plan: step {} / {}", step_num, plan.len());
+        let wait_for_movement = s.wait_method == WaitMethod::Movement;
         stepper
-            .set(s.stepper, s.wait_method == WaitMethod::Movement)
+            .set(s.stepper, s.speed, wait_for_movement)
             .await
             .unwrap();
 
@@ -53,7 +55,10 @@ pub async fn run_plan(plan: &[StepperStep], stepper: &mut Stepper<'_>) {
 
             // did the user turn it off early? if so, start to put the servo back in the box and bail early
             if DEBOUNCED_SWITCH_STATE.load(core::sync::atomic::Ordering::Acquire) == SWITCH_OFF {
-                stepper.set(STEPPER_IN_BOX, false).await.unwrap();
+                stepper
+                    .set(STEPPER_IN_BOX, StepperSpeed::Fast, false)
+                    .await
+                    .unwrap();
                 return;
             }
         }
@@ -61,16 +66,33 @@ pub async fn run_plan(plan: &[StepperStep], stepper: &mut Stepper<'_>) {
     }
 }
 
-pub const STEPPER_PLAN_SIMPLE: [StepperStep; 2] = [
+pub const STEPPER_PLAN_SIMPLE_FAST: [StepperStep; 2] = [
     StepperStep {
         stepper: STEPPER_SWITCH_OFF,
         pause: Duration::from_secs(0),
         wait_method: WaitMethod::SwitchOff,
+        speed: StepperSpeed::Fast,
     },
     StepperStep {
         stepper: STEPPER_IN_BOX,
         pause: Duration::from_secs(0),
         wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
+    },
+];
+
+pub const STEPPER_PLAN_SIMPLE_MEDIUM: [StepperStep; 2] = [
+    StepperStep {
+        stepper: STEPPER_SWITCH_OFF,
+        pause: Duration::from_secs(0),
+        wait_method: WaitMethod::SwitchOff,
+        speed: StepperSpeed::Medium,
+    },
+    StepperStep {
+        stepper: STEPPER_IN_BOX,
+        pause: Duration::from_secs(0),
+        wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Medium,
     },
 ];
 
@@ -79,16 +101,46 @@ pub const STEPPER_PLAN_PEEK: [StepperStep; 3] = [
         stepper: STEPPER_PEEK,
         pause: Duration::from_millis(400),
         wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
     },
     StepperStep {
         stepper: STEPPER_SWITCH_OFF,
         pause: Duration::from_millis(200),
         wait_method: WaitMethod::SwitchOff,
+        speed: StepperSpeed::Fast,
     },
     StepperStep {
         stepper: STEPPER_IN_BOX,
         pause: Duration::from_secs(0),
         wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
+    },
+];
+
+pub const STEPPER_PLAN_PEEK_A_BOO: [StepperStep; 4] = [
+    StepperStep {
+        stepper: STEPPER_PEEK,
+        pause: Duration::from_millis(500),
+        wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Medium,
+    },
+    StepperStep {
+        stepper: STEPPER_IN_BOX,
+        pause: Duration::from_secs(1),
+        wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
+    },
+    StepperStep {
+        stepper: STEPPER_SWITCH_OFF,
+        pause: Duration::from_millis(0),
+        wait_method: WaitMethod::SwitchOff,
+        speed: StepperSpeed::Fast,
+    },
+    StepperStep {
+        stepper: STEPPER_IN_BOX,
+        pause: Duration::from_secs(0),
+        wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
     },
 ];
 
@@ -97,22 +149,27 @@ pub const STEPPER_PLAN_SASSY_PAUSE: [StepperStep; 3] = [
         stepper: STEPPER_TOUCHING,
         pause: Duration::from_millis(1_500),
         wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
     },
     StepperStep {
         stepper: STEPPER_SWITCH_OFF,
         pause: Duration::from_millis(200),
         wait_method: WaitMethod::SwitchOff,
+        speed: StepperSpeed::Fast,
     },
     StepperStep {
         stepper: STEPPER_IN_BOX,
         pause: Duration::from_secs(0),
         wait_method: WaitMethod::Movement,
+        speed: StepperSpeed::Fast,
     },
 ];
 
-pub const STEPPER_PLANS: [&[StepperStep]; 3] = [
-    &STEPPER_PLAN_SIMPLE,
+pub const STEPPER_PLANS: [&[StepperStep]; 5] = [
+    &STEPPER_PLAN_SIMPLE_FAST,
+    &STEPPER_PLAN_SIMPLE_MEDIUM,
     &STEPPER_PLAN_PEEK,
+    &STEPPER_PLAN_PEEK_A_BOO,
     &STEPPER_PLAN_SASSY_PAUSE,
 ];
 

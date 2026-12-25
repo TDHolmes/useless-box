@@ -137,16 +137,24 @@ async fn pwm_servo_motor(slice5: Peri<'static, ServoPWMSlice>, pin11: Peri<'stat
     c.top = period;
     c.divider = divider.into();
 
+    let mut rng_opt: Option<rand::rngs::SmallRng> = None;
     let pwm = Pwm::new_output_b(slice5, pin11, c.clone());
     let mut stepper = Stepper::new(pwm);
 
     loop {
         let new_pin_state = wait_switch_for_change().await;
         if new_pin_state == PinState::PinLow {
-            stepper.set(STEPPER_IN_BOX, true).await.unwrap();
+            stepper
+                .set(STEPPER_IN_BOX, StepperSpeed::Fast, true)
+                .await
+                .unwrap();
         } else {
-            let mut rng = rand::rngs::SmallRng::seed_from_u64(Instant::now().as_micros());
-            let plan = STEPPER_PLANS.choose(&mut rng).unwrap();
+            let rng = rng_opt.get_or_insert_with(|| {
+                let seed = Instant::now().as_micros();
+                log::info!("seeding RNG with {}", seed);
+                rand::rngs::SmallRng::seed_from_u64(seed)
+            });
+            let plan = STEPPER_PLANS.choose(rng).unwrap();
             sp::run_plan(plan, &mut stepper).await;
         }
     }
