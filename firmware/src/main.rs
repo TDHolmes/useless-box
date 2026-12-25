@@ -7,10 +7,12 @@ use embassy_executor::Spawner;
 use embassy_rp::Peri;
 use embassy_rp::peripherals::USB;
 use embassy_rp::pwm::{Config, Pwm, SetDutyCycle};
+use embassy_rp::rom_data::reset_to_usb_boot;
 use embassy_rp::usb;
 use embassy_rp::{bind_interrupts, gpio};
 use embassy_time::{Duration, Instant, Timer};
 use embassy_usb_logger;
+use embassy_usb_logger::ReceiverHandler;
 use gpio::{Input, Pull};
 use panic_halt as _;
 
@@ -20,8 +22,8 @@ use useless_box::stepper_plan::STEPPER_PLANS;
 use useless_box::switch::wait_switch_for_change;
 use useless_box::{DEBOUNCED_SWITCH_STATE, stepper::Stepper, stepper_plan as sp, switch, types::*};
 
-type SwitchPinIn = embassy_rp::peripherals::PIN_7;
-type ServoPinOut = embassy_rp::peripherals::PIN_11;
+type SwitchPinIn = embassy_rp::peripherals::PIN_7; // pin 5 on feather silkscreen
+type ServoPinOut = embassy_rp::peripherals::PIN_11; // pin 11 on feather silkscreen
 type RedLEDOut = embassy_rp::peripherals::PIN_13;
 
 type ServoPWMSlice = embassy_rp::peripherals::PWM_SLICE5;
@@ -30,6 +32,24 @@ type RedLEDPWMSlice = embassy_rp::peripherals::PWM_SLICE6;
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
 });
+
+struct Handler;
+
+impl ReceiverHandler for Handler {
+    async fn handle_data(&self, data: &[u8]) {
+        if let Ok(data) = str::from_utf8(data) {
+            let data = data.trim();
+
+            if data == "q" {
+                reset_to_usb_boot(0, 0); // Restart the chip
+            }
+        }
+    }
+
+    fn new() -> Self {
+        Self
+    }
+}
 
 #[embassy_executor::main(
     executor = "embassy_rp::executor::Executor",
@@ -48,7 +68,7 @@ async fn main(spawner: Spawner) {
 
 #[embassy_executor::task]
 async fn logger_task(driver: usb::Driver<'static, USB>) {
-    embassy_usb_logger::run!(1024, log::LevelFilter::Debug, driver);
+    embassy_usb_logger::run!(1024, log::LevelFilter::Debug, driver, Handler);
 }
 
 /// ramp the LED in brightness
